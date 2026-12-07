@@ -75,7 +75,7 @@ public class ClientEntityUtils {
     }
 
     public static Vec3 getPos(Vec3 position, Vec2 rotation, Coordinates coords) {
-        if (coords instanceof LocalCoordinates(double left, double up, double forwards)) {
+        if (coords instanceof LocalCoordinates.XYZ(double left, double up, double forwards)) {
             return new Vec3(left, up, forwards).xRot(rotation.x).yRot(rotation.y).add(position);
             //return Vec3.applyLocalCoordinatesToRotation(rotation, new Vec3(left, up, forwards)).add(position);
         } else if (coords instanceof WorldCoordinates(WorldCoordinate x, WorldCoordinate y, WorldCoordinate z)) {

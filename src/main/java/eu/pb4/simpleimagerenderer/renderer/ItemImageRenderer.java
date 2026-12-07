@@ -5,6 +5,7 @@ import com.mojang.blaze3d.platform.Lighting;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.RenderPassLayouts;
 import net.minecraft.client.renderer.SubmitNodeStorage;
 import net.minecraft.client.renderer.feature.FeatureRenderDispatcher;
 import net.minecraft.client.renderer.item.TrackingItemStackRenderState;
@@ -62,7 +63,7 @@ public class ItemImageRenderer extends AbstractImageRenderer<ItemStack> {
         try (var frame = this.featureRenderDispatcher.prepareFrame(this.submitNodeStorage);
              var renderPass = RenderSystem.getDevice()
                      .createCommandEncoder()
-                     .createRenderPass(() -> "image", this.renderTarget.getColorTextureView(), Optional.empty(), this.renderTarget.getDepthTextureView(), OptionalDouble.empty());
+                     .createRenderPass(() -> "image", RenderPassLayouts.COLOR_DEPTH, this.renderTarget.getColorTextureView(), Optional.empty(), this.renderTarget.getDepthTextureView(), OptionalDouble.empty());
         ) {
             var state = new TrackingItemStackRenderState();
             minecraft.getItemModelResolver().updateForTopItem(state, stack, this.displayContext, null, null, 0);

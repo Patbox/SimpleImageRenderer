@@ -76,7 +76,4 @@ public interface EntitySelectorAccessor {
 
     @Invoker
     void callAddEntities(List<Entity> list, ServerLevel serverLevel, @Nullable AABB aABB, Predicate<Entity> predicate);
-
-    @Invoker
-    void callCheckPermissions(CommandSourceStack commandSourceStack) throws CommandSyntaxException;
 }

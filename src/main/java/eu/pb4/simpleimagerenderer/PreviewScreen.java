@@ -11,6 +11,7 @@ import eu.pb4.simpleimagerenderer.mixin.GuiGraphicsAccessor;
 import eu.pb4.simpleimagerenderer.renderer.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.client.gui.components.*;
 import net.minecraft.client.gui.components.toasts.SystemToast;
 import net.minecraft.client.gui.layouts.HeaderAndFooterLayout;
@@ -19,7 +20,6 @@ import net.minecraft.client.gui.layouts.LinearLayout;
 import net.minecraft.client.gui.layouts.SpacerElement;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.MouseButtonEvent;
-import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
@@ -447,10 +447,10 @@ public class PreviewScreen<T> extends Screen {
 
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor guiGraphics, int i, int j, float f) {
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
         {
-            guiGraphics.blit(
-                    RenderPipelines.GUI_TEXTURED,
+            graphics.blit(
+                    GuiPipeline.TEXTURED,
                     SCREEN_BACKGROUND,
                     0,
                     this.layout.getHeaderHeight(),
@@ -461,17 +461,17 @@ public class PreviewScreen<T> extends Screen {
                     32
             );
 
-            guiGraphics.blit(RenderPipelines.GUI_TEXTURED, Screen.HEADER_SEPARATOR, 0, this.layout.getHeaderHeight() - 2, 0.0F, 0.0F, width, 2, 32, 2);
-            guiGraphics.blit(RenderPipelines.GUI_TEXTURED, Screen.FOOTER_SEPARATOR, 0, this.layout.getHeaderHeight() + this.layout.getContentHeight(), 0.0F, 0.0F, width, 2, 32, 2);
+            graphics.blit(GuiPipeline.TEXTURED, Screen.HEADER_SEPARATOR, 0, this.layout.getHeaderHeight() - 2, 0.0F, 0.0F, width, 2, 32, 2);
+            graphics.blit(GuiPipeline.TEXTURED, Screen.FOOTER_SEPARATOR, 0, this.layout.getHeaderHeight() + this.layout.getContentHeight(), 0.0F, 0.0F, width, 2, 32, 2);
 
         }
-        super.extractRenderState(guiGraphics, i, j, f);
+        super.extractRenderState(graphics);
 
         if (this.startDraggingImage) {
-            guiGraphics.requestCursor(CursorTypes.RESIZE_ALL);
+            graphics.requestCursor(CursorTypes.RESIZE_ALL);
 
-        } else if (this.isWithinImage(i, j)) {
-            guiGraphics.requestCursor(CursorTypes.POINTING_HAND);
+        } else if (this.isWithinImage(graphics.mouseX(), graphics.mouseY())) {
+            graphics.requestCursor(CursorTypes.POINTING_HAND);
         }
 
         this.renderer.render((x, y, z) -> {
@@ -516,19 +516,19 @@ public class PreviewScreen<T> extends Screen {
             this.endX = startX + width;
             this.endY = startY + height;
 
-            guiGraphics.pose().pushMatrix();
-            guiGraphics.pose().scale(1f / mult);
+            graphics.pose().pushMatrix();
+            graphics.pose().scale(1f / mult);
 
             var outlineColor = scaledDown ? 0xFFFF9944 : 0xFFFFFFFF;
-            guiGraphics.fill(startX - mult, startY - mult, endX + mult, startY, outlineColor);
-            guiGraphics.fill(startX - mult, endY, endX + mult, endY + mult, outlineColor);
-            guiGraphics.fill(startX - mult, startY, startX, endY, outlineColor);
-            guiGraphics.fill(endX, startY, endX + mult, endY, outlineColor);
+            graphics.fill(startX - mult, startY - mult, endX + mult, startY, outlineColor);
+            graphics.fill(startX - mult, endY, endX + mult, endY + mult, outlineColor);
+            graphics.fill(startX - mult, startY, startX, endY, outlineColor);
+            graphics.fill(endX, startY, endX + mult, endY, outlineColor);
             var sampler = RenderSystem.getSamplerCache().getSampler(AddressMode.REPEAT, AddressMode.REPEAT, FilterMode.NEAREST, FilterMode.NEAREST, false);
 
             if (InputConstants.isKeyDown(InputConstants.KEY_B)) {
-                guiGraphics.blit(
-                        RenderPipelines.GUI_TEXTURED,
+                graphics.blit(
+                        GuiPipeline.TEXTURED,
                         PREVIEW_BACKGROUND_ALT,
                         startX,
                         startY,
@@ -540,10 +540,10 @@ public class PreviewScreen<T> extends Screen {
                 );
 
             } else if (!InputConstants.isKeyDown(InputConstants.KEY_N)) {
-                guiGraphics.fill(startX, startY, endX, endY, 0xFF000000);
+                graphics.fill(startX, startY, endX, endY, 0xFF000000);
             }
 
-            ((GuiGraphicsAccessor) guiGraphics).callInnerBlit(RenderPipelines.GUI_TEXTURED,
+            ((GuiGraphicsAccessor) graphics).callInnerBlit(GuiPipeline.TEXTURED,
                     InputConstants.isKeyDown(InputConstants.KEY_M)
                             ? x.getDepthTextureView()
                             : x.getColorTextureView(), sampler,
@@ -551,7 +551,7 @@ public class PreviewScreen<T> extends Screen {
                     0, 1, 1, 0, -1
             );
 
-            guiGraphics.pose().popMatrix();
+            graphics.pose().popMatrix();
         }, true);
     }
 
@@ -639,7 +639,7 @@ public class PreviewScreen<T> extends Screen {
             return false;
         };
 
-        size.setValue(textBoxString.apply(Mth.clamp(supplier.getAsInt(), min, max)));
+        size.setValue(textBoxString.apply(Math.clamp(supplier.getAsInt(), min, max)));
         return size;
     }
 
@@ -648,7 +648,7 @@ public class PreviewScreen<T> extends Screen {
     }
 
     private SliderButton createIntSlider(Component name, IntConsumer consumer, IntSupplier supplier, int width, int height, int min, int max, IntFunction<String> stringify) {
-        return new SliderButton(0, 0, width, height, Component.empty(), (Mth.clamp(supplier.getAsInt() - min, min, max) / (double) (max - min))) {
+        return new SliderButton(0, 0, width, height, Component.empty(), (Math.clamp(supplier.getAsInt() - min, min, max) / (double) (max - min))) {
             {
                 this.updateMessage();
             }
@@ -700,7 +700,7 @@ public class PreviewScreen<T> extends Screen {
         group.addChild(obj.slider);
         group.addChild(obj.editBox);
         var out = new SliderWithText(supplier, x -> {
-            x = Mth.clamp(x, min, max);
+            x = Math.clamp(x, min, max);
             consumer.accept(x);
             obj.slider.setValue(((supplier.getAsInt() - min) / (double) (max - min)));
             obj.editBox.setValue(textBoxString.apply(x));

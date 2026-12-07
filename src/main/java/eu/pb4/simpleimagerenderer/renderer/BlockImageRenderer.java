@@ -4,28 +4,27 @@ import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.platform.Lighting;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexConsumer;
-import eu.pb4.simpleimagerenderer.TransformingVertexConsumer;
 import eu.pb4.simpleimagerenderer.util.renderregion.SingleBlockRenderRegion;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.SubmitNodeCollector;
-import net.minecraft.client.renderer.SubmitNodeStorage;
+import net.minecraft.client.model.geom.builders.UVPair;
+import net.minecraft.client.renderer.RenderPassLayouts;
 import net.minecraft.client.renderer.block.BlockModelRenderState;
 import net.minecraft.client.renderer.block.BlockModelResolver;
 import net.minecraft.client.renderer.block.FluidRenderer;
 import net.minecraft.client.renderer.block.model.BlockDisplayContext;
 import net.minecraft.client.renderer.feature.FeatureRenderDispatcher;
-import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.ARGB;
 import net.minecraft.world.level.block.state.BlockState;
 import org.joml.Matrix4f;
+import org.joml.Vector3f;
+import org.joml.Vector3fc;
 
 import java.util.Optional;
 import java.util.OptionalDouble;
-import java.util.function.BiConsumer;
 
 public class BlockImageRenderer extends AbstractImageRenderer<BlockState> {
     private final BlockState state;
@@ -63,7 +62,7 @@ public class BlockImageRenderer extends AbstractImageRenderer<BlockState> {
         try (var frame = this.featureRenderDispatcher.prepareFrame(this.submitNodeStorage);
              var renderPass = RenderSystem.getDevice()
                      .createCommandEncoder()
-                     .createRenderPass(() -> "image", this.renderTarget.getColorTextureView(), Optional.empty(), this.renderTarget.getDepthTextureView(), OptionalDouble.empty());
+                     .createRenderPass(() -> "image", RenderPassLayouts.COLOR_DEPTH, this.renderTarget.getColorTextureView(), Optional.empty(), this.renderTarget.getDepthTextureView(), OptionalDouble.empty())
         ) {
             var poseStack = new PoseStack();
             poseStack.pushPose();
@@ -85,7 +84,21 @@ public class BlockImageRenderer extends AbstractImageRenderer<BlockState> {
                 var fluid = this.state.getFluidState();
 
                 this.submitNodeStorage.submitCustomGeometry(poseStack, RenderTypes.translucentMovingBlock(), (pose, buffer) -> {
-                    this.fluidRenderer.tesselate(this.pseudoRegion, BlockPos.ZERO, x -> new TransformingVertexConsumer(buffer, pose), this.state, fluid);
+                    this.fluidRenderer.tesselate(this.pseudoRegion, BlockPos.ZERO, (layer, x, y, z, quad, tintColor, brightness, lightCoords) -> {
+                        Vector3fc normalVec = quad.direction().getUnitVec3f();
+                        Matrix4f matrix = pose.pose();
+                        Vector3f normal = pose.transformNormal(normalVec, new Vector3f());
+
+                        for (int vertex = 0; vertex < 4; ++vertex) {
+                            Vector3fc position = quad.position(vertex);
+                            long packedUv = quad.packedUV(vertex);
+                            int vertexColor = ARGB.scaleRGB(tintColor, brightness);
+                            Vector3f pos = matrix.transformPosition(position, new Vector3f());
+                            float u = UVPair.unpackU(packedUv);
+                            float v = UVPair.unpackV(packedUv);
+                            buffer.addVertex(pos.x() + x, pos.y() + y, pos.z() + z, vertexColor, u, v, OverlayTexture.NO_OVERLAY, lightCoords, normal.x(), normal.y(), normal.z());
+                        }
+                    }, this.state, fluid);
                 });
             }
 

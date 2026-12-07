@@ -1,12 +1,10 @@
 package eu.pb4.simpleimagerenderer.util;
 
-import com.google.common.util.concurrent.Runnables;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
-import com.mojang.renderpearl.api.commands.CommandEncoder;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import eu.pb4.simpleimagerenderer.ModInit;
 import org.jetbrains.annotations.Nullable;
@@ -30,27 +28,26 @@ public class RenderUtils {
                     .copyTextureToBuffer(
                             sourceTexture,
                             buffer,
-                            0L,
-                            () -> {
-                                try (GpuBufferSlice.MappedView read = buffer.map(true, false);
-                                     NativeImage image = new NativeImage(width, height, false)
-                                ) {
-                                    for (int y = 0; y < height; y++) {
-                                        for (int x = 0; x < width; x++) {
-                                            int argb = read.data().getInt((x + y * width) * sourceTexture.getFormat().blockSize());
-                                            image.setPixelABGR(x, height - y - 1, argb);
-                                        }
-                                    }
-
-                                    imageConsumer.accept(image);
-                                } catch (Throwable e) {
-                                    ModInit.LOGGER.error("Image handling failer", e);
-                                } finally {
-                                    buffer.close();
+                            0L, 0);
+            RenderSystem.queueFencedTask(() -> {
+                        try (GpuBufferSlice.MappedView read = buffer.map(true, false);
+                             NativeImage image = new NativeImage(width, height, false)
+                        ) {
+                            for (int y = 0; y < height; y++) {
+                                for (int x = 0; x < width; x++) {
+                                    int argb = read.data().getInt((x + y * width) * sourceTexture.getFormat().blockSize());
+                                    image.setPixelABGR(x, height - y - 1, argb);
                                 }
-                            },
-                            0
-                    );
+                            }
+
+                            imageConsumer.accept(image);
+                        } catch (Throwable e) {
+                            ModInit.LOGGER.error("Image handling failer", e);
+                        } finally {
+                            buffer.close();
+                        }
+                    }
+            );
         }
     }
 

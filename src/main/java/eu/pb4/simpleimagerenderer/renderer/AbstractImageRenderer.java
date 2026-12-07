@@ -7,7 +7,6 @@ import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.platform.Lighting;
 import com.mojang.blaze3d.resource.CrossFrameResourcePool;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.systems.ScissorState;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.renderpearl.api.GpuFormat;
 import eu.pb4.simpleimagerenderer.mixin.GameRendererAccessor;
@@ -74,7 +73,6 @@ public abstract class AbstractImageRenderer<T> implements AutoCloseable {
         RenderUtils.glintTimeOverride = this.glintTime < 0 ? -1 : this.glintTime;
         var oldModelViewMatrix = RenderSystem.getModelViewMatrixCopy();
         RenderSystem.getModelViewStack().identity();
-        RenderSystem.disableScissorForRenderTypeDraws();
         RenderSystem.backupProjectionMatrix();
         // Technically not correct, but this fixes issues with z-ordering of entity shadows and alike.
         RenderSystem.setProjectionMatrix(this.perspectiveBuffer.getBuffer(this.calculateProjectionMatrix()), ProjectionType.PERSPECTIVE);
@@ -116,13 +114,10 @@ public abstract class AbstractImageRenderer<T> implements AutoCloseable {
                LevelTargetBundle.MAIN_TARGETS
        );
        if (postChain != null) {
-           var old = new ScissorState(RenderSystem.getScissorStateForRenderTypeDraws());
-           RenderSystem.getScissorStateForRenderTypeDraws().disable();
            var frame = new FrameGraphBuilder();
            PostChain.TargetBundle targets = PostChain.TargetBundle.of(PostChain.MAIN_TARGET_ID, frame.importExternal("main", target));
            postChain.addToFrame(frame, target.width, target.height, targets);
            frame.execute(this.resourcePool);
-           RenderSystem.getScissorStateForRenderTypeDraws().setFrom(old);
        }
     }
 

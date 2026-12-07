@@ -1,6 +1,5 @@
 package eu.pb4.simpleimagerenderer.renderer;
 
-import com.mojang.blaze3d.ProjectionType;
 import com.mojang.blaze3d.framegraph.FrameGraphBuilder;
 import com.mojang.blaze3d.framegraph.FramePass;
 import com.mojang.blaze3d.pipeline.RenderTarget;
@@ -14,11 +13,11 @@ import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.pipeline.IndexType;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.textures.AddressMode;
 import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
-import com.mojang.renderpearl.api.vertex.VertexFormat;
 import eu.pb4.simpleimagerenderer.mixin.GameRendererAccessor;
 import eu.pb4.simpleimagerenderer.mixin.LevelRendererAccessor;
 import eu.pb4.simpleimagerenderer.util.BoxyFrustum;
@@ -31,10 +30,7 @@ import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.TextureFilteringMethod;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.renderer.DynamicGpuData;
-import net.minecraft.client.renderer.DynamicGpuDataStorageMapped;
-import net.minecraft.client.renderer.LevelTargetBundle;
-import net.minecraft.client.renderer.PostChain;
+import net.minecraft.client.renderer.*;
 import net.minecraft.client.renderer.chunk.*;
 import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
@@ -50,8 +46,10 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.util.Util;
 import net.minecraft.world.phys.Vec3;
 import org.joml.*;
+import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
+import java.lang.Math;
 import java.nio.ByteBuffer;
 import java.util.*;
 
@@ -94,11 +92,17 @@ public class RegionImageRenderer extends AbstractImageRenderer<BlockBox> {
         }
 
         var gpuDevice = RenderSystem.getDevice();
-        this.stagingBuffer = StagingBuffer.create("Chunk", gpuDevice, 102760448);
+
+        int texelFormatSize = BindGroupLayouts.TERRAIN_VERTEX_TEXEL_FORMAT.blockSize();
+        long maxTexelBufferSize = (long)RenderSystem.getDevice().getDeviceInfo().limits().maxTexelBufferElements() * texelFormatSize;
+        int clampedMaxTexelBufferSize = Long.compareUnsigned(maxTexelBufferSize, 2147483647L) >= 0 ? Integer.MAX_VALUE : (int)maxTexelBufferSize;
+        int stagingBufferSize = Math.min(clampedMaxTexelBufferSize, 67108864);
+        int vertexBufferHeapSize = Math.min(clampedMaxTexelBufferSize, 67108864);
+
+        this.stagingBuffer = StagingBuffer.create("Chunk", gpuDevice, stagingBufferSize);
         this.chunkUberBuffers = Util.makeEnumMap(ChunkSectionLayer.class, (layer) -> {
-            VertexFormat vertexFormat = layer.pipeline(false).getVertexFormatBinding(0);
-            UberGpuBuffer<SectionMesh> vertexUberBuffer = new UberGpuBuffer<>(layer.label(), 32, 134217728, vertexFormat.getVertexSize(), stagingBuffer);
-            UberGpuBuffer<SectionMesh> indexUberBuffer = layer == ChunkSectionLayer.TRANSLUCENT ? new UberGpuBuffer<>(layer.label(), 64, 33554432, 8, stagingBuffer) : null;
+            UberGpuBuffer<SectionMesh> vertexUberBuffer = new UberGpuBuffer<>(layer.label(), 256, vertexBufferHeapSize, texelFormatSize, this.stagingBuffer);
+            UberGpuBuffer<SectionMesh> indexUberBuffer = new UberGpuBuffer<>(layer.label(), 64, 33554432, 8, this.stagingBuffer);
             return new SectionUberBuffers(vertexUberBuffer, indexUberBuffer);
         });
 
@@ -165,6 +169,28 @@ public class RegionImageRenderer extends AbstractImageRenderer<BlockBox> {
         this.updateStates();
     }
 
+    private static @NonNull List<RenderPass.Draw<GpuBufferSlice[]>> getDestDraws(boolean respectTranslucentOrder, ChunkSectionLayer layer, ChunkDrawGroup drawGroup) {
+        List<DynamicGpuData.IndexedDraw> sortedDraws = drawGroup.draws;
+        if (layer.translucent() && respectTranslucentOrder) {
+            sortedDraws = sortedDraws.reversed();
+        }
+
+        List<RenderPass.Draw<GpuBufferSlice[]>> destDraws = new ArrayList<>(sortedDraws.size());
+
+        for (DynamicGpuData.IndexedDraw draw : sortedDraws) {
+            int sectionInfoDataIndex = draw.baseInstance();
+            destDraws.add(
+                    new RenderPass.Draw<>(
+                            draw.firstIndex(),
+                            draw.indexCount(),
+                            draw.baseVertex(),
+                            (sectionUbos, uploader) -> uploader.setUniform("ChunkSection", sectionUbos[sectionInfoDataIndex])
+                    )
+            );
+        }
+        return destDraws;
+    }
+
     public void updateStates() {
         this.statesDirty = false;
         if (this.selfEntityState != null) {
@@ -225,7 +251,7 @@ public class RegionImageRenderer extends AbstractImageRenderer<BlockBox> {
                 if (results.renderedLayers.containsKey(layer)) {
                     var meshData = results.renderedLayers.get(layer);
                     var success = false;
-                    while(!success) {
+                    while (!success) {
                         success = this.addSectionBuffersToUberBuffer(layer, compiledSectionMesh, meshData.vertexBuffer(), meshData.indexBuffer());
                         if (!success && !RenderSystem.isOnRenderThread()) {
                             Thread.onSpinWait();
@@ -276,7 +302,7 @@ public class RegionImageRenderer extends AbstractImageRenderer<BlockBox> {
         }
         if (this.entityOutlineTarget != null) {
             this.entityOutlineTarget.destroyBuffers();
-            this.entityOutlineTarget = new TextureTarget("Entity outline Renderer", this.renderTarget.width, this.renderTarget.height,  GpuFormat.RGBA8_UNORM, GpuFormat.D32_FLOAT);
+            this.entityOutlineTarget = new TextureTarget("Entity outline Renderer", this.renderTarget.width, this.renderTarget.height, GpuFormat.RGBA8_UNORM, GpuFormat.D32_FLOAT);
         }
     }
 
@@ -347,13 +373,12 @@ public class RegionImageRenderer extends AbstractImageRenderer<BlockBox> {
         this.submitNodeStorage.setUseImprovedTransparency(false);
 
         //RenderSystem.outputColorTextureOverride = null;
-       // RenderSystem.outputDepthTextureOverride = null;
+        // RenderSystem.outputDepthTextureOverride = null;
         var center = area.aabb().getCenter();
         var deltaTracker = DeltaTracker.ZERO;
         this.minecraft.gameRenderer.lighting().setupFor(Lighting.Entry.LEVEL);
 
         var frustum = new BoxyFrustum(area);
-
         var cameraState = this.levelRenderState.cameraRenderState;
         cameraState.blockPos = BlockPos.containing(center);
         cameraState.pos = center;
@@ -434,7 +459,7 @@ public class RegionImageRenderer extends AbstractImageRenderer<BlockBox> {
         frame.execute(this.resourcePool);
 
         if (featureFrame.hasAnyOutline()) {
-            this.entityOutlineTarget.blitAndBlendToTexture(this.renderTarget.getColorTextureView(), this.renderTarget.getDepthTextureView());
+            this.entityOutlineTarget.blitAndBlendToTexture(this.renderTarget.getColorTextureView());
         }
 
         featureFrame.close();
@@ -481,14 +506,15 @@ public class RegionImageRenderer extends AbstractImageRenderer<BlockBox> {
         if (featureFrame.hasAnyOutline() && targets.entityOutline != null) {
             targets.entityOutline = framePass.readsAndWrites(targets.entityOutline);
         }
-        var chunkSections = this.prepareChunkRenders(this.levelRenderState.cameraRenderState.viewRotationMatrix);
+        var chunkSections = this.prepareChunkRenders(this.levelRenderState.cameraRenderState.viewRotationMatrix, true);
         var mainTarget = targets.main.get();
         var entityOutlineTarget = targets.entityOutline;
+
         framePass.executes(
                 () -> {
                     RenderSystem.setShaderFog(fog);
                     this.minecraft.gameRenderer.lighting().setupFor(Lighting.Entry.LEVEL);
-                    GpuTextureView blockAtlas = this.minecraft.getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS).getTextureView();
+                    GpuTextureView blockAtlas = this.minecraft.getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS).textureView();
 
                     if (this.levelRenderState.shouldShowEntityOutlines && entityOutlineTarget != null) {
                         RenderTarget renderTarget = entityOutlineTarget.get();
@@ -500,6 +526,7 @@ public class RegionImageRenderer extends AbstractImageRenderer<BlockBox> {
                             .createCommandEncoder()
                             .createRenderPass(
                                     () -> "Rends",
+                                    RenderPassLayouts.COLOR_DEPTH,
                                     mainTarget.getColorTextureView(),
                                     Optional.empty(),
                                     mainTarget.getDepthTextureView(),
@@ -507,7 +534,7 @@ public class RegionImageRenderer extends AbstractImageRenderer<BlockBox> {
                             )) {
                         RenderSystem.bindDefaultUniforms(renderPass);
 
-                        chunkSections.renderGroup(ChunkSectionLayerGroup.OPAQUE, renderPass, this.chunkLayerSampler, blockAtlas, false);
+                        chunkSections.renderGroup(ChunkSectionLayerGroup.OPAQUE, renderPass, this.chunkLayerSampler, blockAtlas, null, false, false);
 
                         featureFrame.executeSolid(renderPass);
                     }
@@ -518,6 +545,7 @@ public class RegionImageRenderer extends AbstractImageRenderer<BlockBox> {
                             .createCommandEncoder()
                             .createRenderPass(
                                     () -> "Rends",
+                                    RenderPassLayouts.COLOR_DEPTH,
                                     mainTarget.getColorTextureView(),
                                     Optional.empty(),
                                     mainTarget.getDepthTextureView(),
@@ -527,7 +555,7 @@ public class RegionImageRenderer extends AbstractImageRenderer<BlockBox> {
                         featureFrame.executeTranslucent(renderPass);
                         featureFrame.executeOutline(renderPass);
 
-                        chunkSections.renderGroup(ChunkSectionLayerGroup.TRANSLUCENT, renderPass, this.chunkLayerSampler, blockAtlas, false);
+                        chunkSections.renderGroup(ChunkSectionLayerGroup.TRANSLUCENT, renderPass, this.chunkLayerSampler, blockAtlas, null, false, false);
 
                         featureFrame.executeTranslucentAfterTerrain(renderPass);
                         this.particlesRenderState.reset();
@@ -548,7 +576,6 @@ public class RegionImageRenderer extends AbstractImageRenderer<BlockBox> {
 
         return new Vector3f(camPos.x, camPos.y, camPos.z).normalize().mul(1000).mul(1, -1, 1).add(this.area.aabb().getCenter().toVector3f());
     }
-
 
     @Override
     public void updateMatrix(Matrix4f matrix4f, Quaternionf quaternionf) {
@@ -702,126 +729,145 @@ public class RegionImageRenderer extends AbstractImageRenderer<BlockBox> {
         return Component.translatable("text.simple_image_renderer.region", this.area.min().toShortString(), this.area.max().toShortString());
     }
 
-    @SuppressWarnings("resource")
-    private ChunkSectionsToRender prepareChunkRenders(final Matrix4fc modelViewMatrix) {
-        var iterator = this.sections.iterator();
-        Map<ChunkSectionLayer, List<RenderPass.Draw<GpuBufferSlice[]>>> flattenDraws = Util.makeEnumMap(ChunkSectionLayer.class, layerx -> new ReferenceArrayList());
+    private int extractSectionDrawGroups(
+            final boolean respectTranslucentOrder,
+            final List<DynamicGpuData.ChunkSectionInfo> sectionInfos,
+            final Map<ChunkSectionLayer, List<ChunkDrawGroup>> drawGroups
+    ) {
         int largestIndexCount = 0;
+        var drawGroupCache = new Int2ObjectOpenHashMap<ChunkDrawGroup>();
+        int lastTransparentGroupHash = 0;
+        int formatSizeBytes = BindGroupLayouts.TERRAIN_VERTEX_TEXEL_FORMAT.blockSize();
 
-        List<DynamicGpuData.ChunkSectionInfo> sectionInfos = new ArrayList<>();
-        GpuTextureView blockAtlas = this.minecraft.getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS).getTextureView();
-        int textureAtlasWidth = blockAtlas.getWidth(0);
-        int textureAtlasHeight = blockAtlas.getHeight(0);
-        {
-            //this.sectionRenderDispatcher.lock();
+        try {
+            this.uploadGlobalGeomBuffersToGPU();
+        } catch (Throwable x) {
+            throw x;
+        }
 
-            try {
-                this.uploadGlobalGeomBuffersToGPU();
-            } catch (Throwable var35) {
-                throw var35;
-            }
+        for (var section : this.sections) {
+            SectionMesh sectionMesh = section.sectionMesh();
+            BlockPos renderOffset = section.origin();
 
-            while (iterator.hasNext()) {
-                var section = iterator.next();
-                SectionMesh sectionMesh = section.sectionMesh;
-                BlockPos renderOffset = section.origin;
-                long now = Util.getMillis();
-                int uboIndex = -1;
-
-                for (ChunkSectionLayer layer : ChunkSectionLayer.values()) {
-                    SectionMesh.SectionDraw draw = sectionMesh.getSectionDraw(layer);
-                    SectionRenderDispatcher.RenderSectionBufferSlice slice = this.getRenderSectionSlice(sectionMesh, layer);
-                    if (slice != null && draw != null && (!draw.hasCustomIndexBuffer() || slice.indexBuffer() != null)) {
-                        if (uboIndex == -1) {
-                            uboIndex = sectionInfos.size();
-                            sectionInfos.add(
-                                    new DynamicGpuData.ChunkSectionInfo(
-                                            renderOffset.getX(),
-                                            renderOffset.getY(),
-                                            renderOffset.getZ(),
-                                            1
-                                    )
-                            );
+            for (ChunkSectionLayer layer : ChunkSectionLayer.values()) {
+                SectionMesh.SectionDraw draw = sectionMesh.getSectionDraw(layer);
+                SectionRenderDispatcher.RenderSectionBufferSlice slice = this.getRenderSectionSlice(sectionMesh, layer);
+                if (slice != null && draw != null && (!draw.hasCustomIndexBuffer() || slice.indexBuffer() != null)) {
+                    int combinedHash = 173;
+                    GpuBuffer vertexBuffer = slice.vertexBuffer();
+                    combinedHash = 31 * combinedHash + vertexBuffer.hashCode();
+                    int firstIndex = 0;
+                    GpuBuffer indexBuffer;
+                    IndexType indexType;
+                    if (!draw.hasCustomIndexBuffer()) {
+                        if (draw.indexCount() > largestIndexCount) {
+                            largestIndexCount = draw.indexCount();
                         }
 
-                        int combinedHash = 173;
-                        VertexFormat vertexFormat = layer.pipeline(false).getVertexFormatBinding(0);
-                        GpuBuffer vertexBuffer = slice.vertexBuffer();
-                        if (layer != ChunkSectionLayer.TRANSLUCENT) {
-                            combinedHash = 31 * combinedHash + vertexBuffer.hashCode();
-                        }
-
-                        int firstIndex = 0;
-                        GpuBuffer indexBuffer;
-                        IndexType indexType;
-                        if (!draw.hasCustomIndexBuffer()) {
-                            if (draw.indexCount() > largestIndexCount) {
-                                largestIndexCount = draw.indexCount();
-                            }
-
-                            indexBuffer = null;
-                            indexType = null;
-                        } else {
-                            indexBuffer = slice.indexBuffer();
-                            indexType = draw.indexType();
-                            if (layer != ChunkSectionLayer.TRANSLUCENT) {
-                                combinedHash = 31 * combinedHash + indexBuffer.hashCode();
-                                combinedHash = 31 * combinedHash + indexType.hashCode();
-                            }
-
-                            firstIndex = (int) (slice.indexBufferOffset() / indexType.bytes);
-                        }
-
-                        int finalUboIndex = uboIndex;
-                        int baseVertex = (int) (slice.vertexBufferOffset() / vertexFormat.getVertexSize());
-                        var draws = flattenDraws.get(layer);
-                        draws.add(
-                                new RenderPass.Draw<>(
-                                        0,
-                                        vertexBuffer,
-                                        indexBuffer,
-                                        indexType,
-                                        firstIndex,
-                                        draw.indexCount(),
-                                        baseVertex,
-                                        (sectionUbos, uploader) -> uploader.setUniform("ChunkSection", sectionUbos[finalUboIndex])
-                                )
-                        );
+                        indexBuffer = null;
+                        indexType = null;
+                    } else {
+                        indexBuffer = slice.indexBuffer();
+                        indexType = draw.indexType();
+                        combinedHash = 31 * combinedHash + indexBuffer.hashCode();
+                        combinedHash = 31 * combinedHash + indexType.hashCode();
+                        firstIndex = (int) (slice.indexBufferOffset() / indexType.bytes);
                     }
+
+                    long faceCount = Long.divideUnsigned(draw.indexCount(), 6L);
+                    long bakedFaceStartOffset = slice.vertexBufferOffset() + faceCount * layer.vertexBufferFaceSize();
+                    int vertexStartIndex = (int) Long.divideUnsigned(slice.vertexBufferOffset(), formatSizeBytes);
+                    int bakedFaceStartIndex = (int) Long.divideUnsigned(bakedFaceStartOffset, formatSizeBytes);
+                    int sectionInfoDataIndex = sectionInfos.size();
+                    sectionInfos.add(
+                            new DynamicGpuData.ChunkSectionInfo(
+                                    renderOffset.getX(),
+                                    renderOffset.getY(),
+                                    renderOffset.getZ(),
+                                    1,
+                                    vertexStartIndex,
+                                    bakedFaceStartIndex
+                            )
+                    );
+                    ChunkDrawGroup drawGroup = null;
+                    if (layer.translucent() && respectTranslucentOrder) {
+                        if (combinedHash == lastTransparentGroupHash) {
+                            drawGroup = drawGroups.get(layer).getLast();
+                        }
+
+                        lastTransparentGroupHash = combinedHash;
+                    } else {
+                        drawGroup = drawGroupCache.getOrDefault(combinedHash, null);
+                    }
+
+                    if (drawGroup == null) {
+                        drawGroup = new ChunkDrawGroup(
+                                vertexBuffer.slice(), indexBuffer != null ? indexBuffer.slice() : null, indexType, new ArrayList<>()
+                        );
+                        drawGroupCache.put(combinedHash, drawGroup);
+                        drawGroups.get(layer).add(drawGroup);
+                    }
+
+                    drawGroup.draws.add(new DynamicGpuData.IndexedDraw(draw.indexCount(), 1, firstIndex, 0, sectionInfoDataIndex));
                 }
             }
         }
 
-        {
-            var x = flattenDraws.get(ChunkSectionLayer.TRANSLUCENT);
-            if (x != null) {
-                flattenDraws.put(ChunkSectionLayer.TRANSLUCENT, x.reversed());
+        return largestIndexCount;
+    }
+
+    public ChunkSectionsToRender prepareChunkRenders(final Matrix4fc modelViewMatrix, final boolean respectTranslucentOrder) {
+        Map<ChunkSectionLayer, List<ChunkDrawGroup>> drawGroups = Util.makeEnumMap(ChunkSectionLayer.class, _ -> new ReferenceArrayList<>());
+        List<DynamicGpuData.ChunkSectionInfo> sectionInfos = new ArrayList();
+        GpuTextureView blockAtlas = this.minecraft.getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS).textureView();
+        int textureAtlasWidth = blockAtlas.getWidth(0);
+        int textureAtlasHeight = blockAtlas.getHeight(0);
+        int largestIndexCount = this.extractSectionDrawGroups(respectTranslucentOrder, sectionInfos, drawGroups);
+        Map<ChunkSectionLayer, List<ChunkSectionsToRender.DrawSeparateDrawGroup>> destDrawGroups = Util.makeEnumMap(ChunkSectionLayer.class, layerx -> new ReferenceArrayList());
+
+        for (ChunkSectionLayer layer : ChunkSectionLayer.values()) {
+            List<ChunkDrawGroup> sortedDrawGroups = drawGroups.get(layer);
+            if (layer.translucent() && respectTranslucentOrder) {
+                sortedDrawGroups = sortedDrawGroups.reversed();
+            }
+
+            for (ChunkDrawGroup drawGroup : sortedDrawGroups) {
+                var destDraws = getDestDraws(respectTranslucentOrder, layer, drawGroup);
+
+                destDrawGroups.get(layer).add(new ChunkSectionsToRender.DrawSeparateDrawGroup(drawGroup.vertexBuffer, drawGroup.indexBuffer, drawGroup.indexType, destDraws));
             }
         }
 
         GpuBufferSlice terrainTransformUbo = this.dynamicData.writeTerrainTransform(modelViewMatrix, textureAtlasWidth, textureAtlasHeight);
+        GpuBufferSlice[] chunkSectionInfos = this.dynamicData
+                .writeChunkSections(sectionInfos.toArray(new DynamicGpuData.ChunkSectionInfo[0]));
+        RenderSystem.AutoStorageIndexBuffer autoIndices = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
+        if (largestIndexCount != 0) {
+            autoIndices.requestIndexCount(largestIndexCount);
+        }
 
-        GpuBufferSlice[] chunkSectionInfos = this.dynamicData.writeChunkSections(sectionInfos.toArray(DynamicGpuData.ChunkSectionInfo[]::new));
-        return new ChunkSectionsToRender.DrawSeparate(terrainTransformUbo, flattenDraws, largestIndexCount, chunkSectionInfos);
+        return new ChunkSectionsToRender.DrawSeparate(terrainTransformUbo, destDrawGroups, largestIndexCount, chunkSectionInfos);
     }
 
     public SectionRenderDispatcher.@Nullable RenderSectionBufferSlice getRenderSectionSlice(final SectionMesh sectionMesh, final ChunkSectionLayer layer) {
-        var uberBuffers = this.chunkUberBuffers.get(layer);
-        TlsfAllocator.Allocation vertexSlice = uberBuffers.vertexBuffer.getAllocation(sectionMesh);
+        SectionUberBuffers uberBuffers = this.chunkUberBuffers.get(layer);
+        var vertexSlice = uberBuffers.vertexBuffer.getAllocation(sectionMesh);
         if (vertexSlice == null) {
             return null;
-        } else {
-            long vertexBufferOffset = vertexSlice.getOffsetFromHeap();
-            TlsfAllocator.Allocation indexSlice = uberBuffers.indexBuffer != null ? uberBuffers.indexBuffer.getAllocation(sectionMesh) : null;
-            long indexBufferOffset = 0L;
-            GpuBuffer indexBuffer = null;
-            if (indexSlice != null) {
-                indexBufferOffset = indexSlice.getOffsetFromHeap();
-                indexBuffer = uberBuffers.indexBuffer.getGpuBuffer(indexSlice);
-            }
-
-            return new SectionRenderDispatcher.RenderSectionBufferSlice(uberBuffers.vertexBuffer.getGpuBuffer(vertexSlice), vertexBufferOffset, indexBuffer, indexBufferOffset);
         }
+
+        long vertexBufferOffset = vertexSlice.getOffsetFromHeap();
+        var indexSlice = uberBuffers.indexBuffer.getAllocation(sectionMesh);
+        long indexBufferOffset = 0L;
+        GpuBuffer indexBuffer = null;
+        if (indexSlice != null) {
+            indexBufferOffset = indexSlice.getOffsetFromHeap();
+            indexBuffer = uberBuffers.indexBuffer.getGpuBuffer(indexSlice);
+        }
+
+        return new SectionRenderDispatcher.RenderSectionBufferSlice(
+                uberBuffers.vertexBuffer.getGpuBuffer(vertexSlice), vertexBufferOffset, indexBuffer, indexBufferOffset
+        );
     }
 
     public void setIgnoreLighting(boolean ignoreLighting) {
@@ -848,6 +894,10 @@ public class RegionImageRenderer extends AbstractImageRenderer<BlockBox> {
     }
 
     record StateBackup(Component nameTag, int lightCoords) {
+    }
+
+    private record ChunkDrawGroup(GpuBufferSlice vertexBuffer, @Nullable GpuBufferSlice indexBuffer,
+                                  @Nullable IndexType indexType, List<DynamicGpuData.IndexedDraw> draws) {
     }
 
     private record SectionUberBuffers(UberGpuBuffer<SectionMesh> vertexBuffer,

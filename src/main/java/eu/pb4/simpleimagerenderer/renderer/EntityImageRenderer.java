@@ -5,6 +5,7 @@ import com.mojang.blaze3d.platform.Lighting;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.RenderPassLayouts;
 import net.minecraft.client.renderer.SubmitNodeStorage;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
@@ -38,7 +39,7 @@ public class EntityImageRenderer extends AbstractImageRenderer<Entity> {
         try (var frame = this.featureRenderDispatcher.prepareFrame(this.submitNodeStorage);
              var renderPass = RenderSystem.getDevice()
                      .createCommandEncoder()
-                     .createRenderPass(() -> "image", this.renderTarget.getColorTextureView(), Optional.empty(), this.renderTarget.getDepthTextureView(), OptionalDouble.empty());
+                     .createRenderPass(() -> "image", RenderPassLayouts.COLOR_DEPTH, this.renderTarget.getColorTextureView(), Optional.empty(), this.renderTarget.getDepthTextureView(), OptionalDouble.empty());
         ) {
             var list = new ArrayList<EntityRenderState>();
             this.extractStates(entity, list::add);

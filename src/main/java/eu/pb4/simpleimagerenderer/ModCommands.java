@@ -16,8 +16,6 @@ import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.commands.CommandBuildContext;
-import net.minecraft.commands.CommandSourceStack;
-import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.commands.arguments.IdentifierArgument;
 import net.minecraft.commands.arguments.ResourceOrTagArgument;
@@ -27,6 +25,7 @@ import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
 import net.minecraft.commands.arguments.coordinates.Coordinates;
 import net.minecraft.commands.arguments.item.ItemArgument;
 import net.minecraft.commands.arguments.selector.EntitySelector;
+import net.minecraft.commands.suggestions.SuggestionContext;
 import net.minecraft.core.BlockBox;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -66,9 +65,9 @@ class ModCommands {
         //noinspection unchecked
         dispatcher.register(literal("render")
                 .then(literal("item")
-                        .then(argument("item", ItemArgument.item(bctx))
+                        .then(argument("item", ItemArgument.item())
                                 .executes(ctx -> renderItems(ctx, ItemArgument.getItem(ctx, "item").createItemStack(1)))
-                        ).then(argument("id", ResourceOrTagArgument.resourceOrTag(bctx, Registries.ITEM))
+                        ).then(argument("id", ResourceOrTagArgument.resourceOrTag(Registries.ITEM))
                                 .executes(ctx -> renderItems(ctx, ((ResourceOrTagArgument.Result<Item>) ResourceOrTagArgument.getResourceOrTag((CommandContext) ctx, "id", Registries.ITEM))
                                         .unwrap().map(Stream::<Holder<Item>>of, HolderSet::stream).map(ItemStack::new).toArray(ItemStack[]::new)))
                         ).then(literal("hand")
@@ -88,7 +87,7 @@ class ModCommands {
                         .executes(ctx -> ModCommands.renderBlockState(ctx, ctx.getSource().getLevel().getBlockState(
                                 ctx.getSource().getClient().hitResult instanceof BlockHitResult result ? result.getBlockPos() : ctx.getSource().getPlayer().getOnPos()
                         )))
-                        .then(argument("state", BlockStateArgument.block(bctx))
+                        .then(argument("state", BlockStateArgument.block())
                                 .executes(ctx -> ModCommands.renderBlockState(ctx, ctx.getArgument("state", BlockInput.class).getState()))))
                 .then(literal("area").then(argument("start", BlockPosArgument.blockPos())
                         .then(argument("end", BlockPosArgument.blockPos()).executes(ModCommands::renderArea))))
@@ -149,7 +148,7 @@ class ModCommands {
             ids.add(BuiltInRegistries.CREATIVE_MODE_TAB.getKey(x));
         }
 
-        return SharedSuggestionProvider.suggestResource(ids, b);
+        return SuggestionContext.suggestResource(ids, b);
     }
 
     private static int renderEntity(CommandContext<FabricClientCommandSource> ctx, Entity entity) throws CommandSyntaxException {
